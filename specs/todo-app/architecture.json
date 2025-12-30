@@ -1,0 +1,411 @@
+{
+  "phase": "I",
+  "name": "In-Memory Python Todo Console Application",
+  "version": "1.0.0",
+  "created": "2025-12-29",
+  "status": "architecture_design",
+  "project_structure": {
+    "root": "specs/todo-app/",
+    "files": {
+      "architecture.md": "Main architecture overview",
+      "architecture.json": "This file - structured JSON version",
+      "data-model.md": "Data model specification"
+    },
+    "skills_folder": {
+      "path": "skills/",
+      "files": [
+        {"name": "README.md", "description": "Skills overview"},
+        {"name": "add_todo.md", "description": "AddTodo skill specification"},
+        {"name": "delete_todo.md", "description": "DeleteTodo skill specification"},
+        {"name": "update_todo.md", "description": "UpdateTodo skill specification"},
+        {"name": "view_todos.md", "description": "ViewTodos skill specification"},
+        {"name": "toggle_completion.md", "description": "ToggleCompletion skill specification"},
+        {"name": "get_todo_by_id.md", "description": "GetTodoById skill specification"},
+        {"name": "validate_input.md", "description": "ValidateInput skill specification"}
+      ]
+    },
+    "subagents_folder": {
+      "path": "subagents/",
+      "files": [
+        {"name": "README.md", "description": "Subagents overview"},
+        {"name": "application_controller.md", "description": "ApplicationController specification"},
+        {"name": "todo_manager.md", "description": "TodoManager specification"},
+        {"name": "console_interface.md", "description": "ConsoleInterface specification"},
+        {"name": "command_parser.md", "description": "CommandParser specification"}
+      ]
+    }
+  },
+  "constraints": {
+    "python_version": "3.13+",
+    "interface": "console",
+    "storage": "in-memory",
+    "persistence": false
+  },
+  "data_model": {
+    "entities": {
+      "Todo": {
+        "attributes": {
+          "id": {
+            "type": "int",
+            "required": true,
+            "auto_generated": true,
+            "unique": true,
+            "description": "Unique identifier for the todo"
+          },
+          "title": {
+            "type": "str",
+            "required": true,
+            "min_length": 1,
+            "max_length": 100,
+            "description": "Title of the todo item"
+          },
+          "description": {
+            "type": "str",
+            "required": false,
+            "default": "",
+            "max_length": 500,
+            "description": "Detailed description of the todo"
+          },
+          "completed": {
+            "type": "bool",
+            "required": false,
+            "default": false,
+            "description": "Completion status"
+          },
+          "created_at": {
+            "type": "datetime",
+            "required": true,
+            "auto_generated": true,
+            "description": "Timestamp when todo was created"
+          },
+          "updated_at": {
+            "type": "datetime",
+            "required": true,
+            "auto_updated": true,
+            "description": "Timestamp of last modification"
+          }
+        }
+      }
+    },
+    "value_objects": {
+      "TodoId": {"type": "int", "constraints": ["positive"]},
+      "TodoTitle": {"type": "str", "constraints": ["non_empty", "max_100_chars"]},
+      "TodoDescription": {"type": "str", "constraints": ["max_500_chars"]},
+      "CompletionStatus": {"type": "bool"}
+    },
+    "result_types": {
+      "OperationResult": {
+        "success": "bool",
+        "message": "str",
+        "data": "Optional[Any]",
+        "error_code": "Optional[str]"
+      }
+    }
+  },
+  "skills": [
+    {
+      "name": "AddTodo",
+      "spec_file": "skills/add_todo.md",
+      "description": "Creates a new todo item and adds it to the in-memory store",
+      "category": "core",
+      "inputs": [
+        {"name": "title", "type": "str", "required": true},
+        {"name": "description", "type": "str", "required": false, "default": ""}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": "Todo"
+      },
+      "validation": {
+        "title": ["non_empty", "max_100_chars"],
+        "description": ["max_500_chars"]
+      },
+      "side_effects": ["adds_to_repository"],
+      "idempotent": false,
+      "errors": ["VALIDATION_ERROR", "STORAGE_ERROR"]
+    },
+    {
+      "name": "DeleteTodo",
+      "spec_file": "skills/delete_todo.md",
+      "description": "Removes a todo item from the in-memory store by ID",
+      "category": "core",
+      "inputs": [
+        {"name": "id", "type": "int", "required": true}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": null
+      },
+      "validation": {
+        "id": ["positive_integer", "exists_in_store"]
+      },
+      "side_effects": ["removes_from_repository"],
+      "idempotent": true,
+      "errors": ["NOT_FOUND", "VALIDATION_ERROR"]
+    },
+    {
+      "name": "UpdateTodo",
+      "spec_file": "skills/update_todo.md",
+      "description": "Updates title and/or description of an existing todo",
+      "category": "core",
+      "inputs": [
+        {"name": "id", "type": "int", "required": true},
+        {"name": "title", "type": "str", "required": false},
+        {"name": "description", "type": "str", "required": false}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": "Todo"
+      },
+      "validation": {
+        "id": ["positive_integer", "exists_in_store"],
+        "title": ["non_empty_if_provided", "max_100_chars"],
+        "description": ["max_500_chars"],
+        "_rule": "at_least_one_of_title_or_description"
+      },
+      "side_effects": ["updates_repository", "updates_timestamp"],
+      "idempotent": true,
+      "errors": ["NOT_FOUND", "VALIDATION_ERROR", "NO_CHANGES"]
+    },
+    {
+      "name": "ViewTodos",
+      "spec_file": "skills/view_todos.md",
+      "description": "Retrieves all todos from the in-memory store with optional filtering",
+      "category": "core",
+      "inputs": [
+        {"name": "filter", "type": "str", "required": false, "default": "all", "enum": ["all", "completed", "pending"]}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": "List[Todo]"
+      },
+      "validation": {
+        "filter": ["valid_enum_value"]
+      },
+      "side_effects": [],
+      "idempotent": true,
+      "errors": ["VALIDATION_ERROR"]
+    },
+    {
+      "name": "ToggleCompletion",
+      "spec_file": "skills/toggle_completion.md",
+      "description": "Toggles the completed status of a todo (complete <-> incomplete)",
+      "category": "core",
+      "inputs": [
+        {"name": "id", "type": "int", "required": true}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": "Todo"
+      },
+      "validation": {
+        "id": ["positive_integer", "exists_in_store"]
+      },
+      "side_effects": ["updates_repository", "updates_timestamp"],
+      "idempotent": false,
+      "errors": ["NOT_FOUND", "VALIDATION_ERROR"]
+    },
+    {
+      "name": "GetTodoById",
+      "spec_file": "skills/get_todo_by_id.md",
+      "description": "Retrieves a single todo by its ID",
+      "category": "supporting",
+      "inputs": [
+        {"name": "id", "type": "int", "required": true}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": "Todo"
+      },
+      "validation": {
+        "id": ["positive_integer"]
+      },
+      "side_effects": [],
+      "idempotent": true,
+      "errors": ["NOT_FOUND", "VALIDATION_ERROR"]
+    },
+    {
+      "name": "ValidateInput",
+      "spec_file": "skills/validate_input.md",
+      "description": "Validates input data against schema rules",
+      "category": "supporting",
+      "inputs": [
+        {"name": "data", "type": "dict", "required": true},
+        {"name": "schema", "type": "str", "required": true, "enum": ["todo_create", "todo_update", "todo_id"]}
+      ],
+      "output": {
+        "type": "OperationResult",
+        "contains": "ValidationDetails"
+      },
+      "validation": {
+        "schema": ["known_schema"]
+      },
+      "side_effects": [],
+      "idempotent": true,
+      "errors": ["UNKNOWN_SCHEMA"]
+    }
+  ],
+  "subagents": [
+    {
+      "name": "TodoManager",
+      "spec_file": "subagents/todo_manager.md",
+      "purpose": "Core subagent managing all Todo CRUD operations",
+      "responsibility": "Orchestrates business logic, validates operations, manages state consistency",
+      "skills_used": ["AddTodo", "DeleteTodo", "UpdateTodo", "ViewTodos", "ToggleCompletion", "GetTodoById", "ValidateInput"],
+      "input": {
+        "type": "Command",
+        "variants": ["CreateCommand", "DeleteCommand", "UpdateCommand", "ListCommand", "ToggleCommand", "ViewCommand"]
+      },
+      "output": {
+        "type": "OperationResult"
+      },
+      "dependencies": ["TodoRepository"],
+      "state": {
+        "manages": ["TodoRepository reference"],
+        "ensures": ["atomic operations", "error recovery"]
+      }
+    },
+    {
+      "name": "ConsoleInterface",
+      "spec_file": "subagents/console_interface.md",
+      "purpose": "Handles all console I/O, menu display, and user interaction",
+      "responsibility": "Parse user input, display output, manage application flow",
+      "skills_used": [],
+      "skills_used_indirect": ["All via TodoManager"],
+      "input": {
+        "type": "stdin",
+        "format": "raw text"
+      },
+      "output": {
+        "type": "stdout/stderr",
+        "format": "formatted text"
+      },
+      "dependencies": ["TodoManager"],
+      "operations": [
+        {"name": "display_menu", "description": "Show main menu options"},
+        {"name": "get_user_input", "description": "Read and return user input", "params": ["prompt: str"]},
+        {"name": "display_todos", "description": "Format and display todo list", "params": ["todos: List[Todo]"]},
+        {"name": "display_result", "description": "Show operation feedback", "params": ["result: OperationResult"]},
+        {"name": "display_error", "description": "Show error messages", "params": ["message: str"]},
+        {"name": "confirm_action", "description": "Get yes/no confirmation", "params": ["message: str"]}
+      ]
+    },
+    {
+      "name": "CommandParser",
+      "spec_file": "subagents/command_parser.md",
+      "purpose": "Parses raw user input into structured command objects",
+      "responsibility": "Tokenize input, map to commands, extract parameters",
+      "skills_used": ["ValidateInput"],
+      "input": {
+        "type": "str",
+        "format": "raw command string"
+      },
+      "output": {
+        "type": "Command | ParseError"
+      },
+      "dependencies": [],
+      "commands": [
+        {"pattern": "add <title> [description]", "maps_to": "CreateCommand", "aliases": []},
+        {"pattern": "delete <id>", "maps_to": "DeleteCommand", "aliases": ["del"]},
+        {"pattern": "update <id> <title> [description]", "maps_to": "UpdateCommand", "aliases": []},
+        {"pattern": "list [filter]", "maps_to": "ListCommand", "aliases": ["ls"]},
+        {"pattern": "toggle <id>", "maps_to": "ToggleCommand", "aliases": ["done"]},
+        {"pattern": "view <id>", "maps_to": "ViewCommand", "aliases": []},
+        {"pattern": "help", "maps_to": "HelpCommand", "aliases": ["?"]},
+        {"pattern": "exit", "maps_to": "ExitCommand", "aliases": ["quit", "q"]}
+      ]
+    },
+    {
+      "name": "ApplicationController",
+      "spec_file": "subagents/application_controller.md",
+      "purpose": "Main application orchestrator, manages lifecycle and routing",
+      "responsibility": "Bootstrap application, route commands, manage main loop",
+      "skills_used": [],
+      "input": {
+        "type": "none",
+        "description": "Entry point"
+      },
+      "output": {
+        "type": "int",
+        "description": "Exit code (0 = success, 1 = error)"
+      },
+      "dependencies": ["ConsoleInterface", "CommandParser", "TodoManager"],
+      "operations": [
+        {"name": "run", "description": "Main application loop"},
+        {"name": "initialize", "description": "Bootstrap all components"},
+        {"name": "shutdown", "description": "Graceful cleanup"},
+        {"name": "route_command", "description": "Dispatch to appropriate handler", "params": ["command: Command"]}
+      ],
+      "lifecycle": [
+        "1. initialize() - Create and wire all components",
+        "2. run() - Enter main loop",
+        "   a. Display menu (ConsoleInterface)",
+        "   b. Get input (ConsoleInterface)",
+        "   c. Parse command (CommandParser)",
+        "   d. Execute command (TodoManager)",
+        "   e. Display result (ConsoleInterface)",
+        "   f. Repeat until ExitCommand",
+        "3. shutdown() - Cleanup and exit"
+      ]
+    }
+  ],
+  "infrastructure": {
+    "TodoRepository": {
+      "purpose": "In-memory storage abstraction for Todo entities",
+      "type": "infrastructure_component",
+      "interface": [
+        {"method": "add", "params": ["todo: Todo"], "returns": "Todo"},
+        {"method": "get", "params": ["id: int"], "returns": "Optional[Todo]"},
+        {"method": "get_all", "params": [], "returns": "List[Todo]"},
+        {"method": "update", "params": ["todo: Todo"], "returns": "Todo"},
+        {"method": "delete", "params": ["id: int"], "returns": "bool"},
+        {"method": "exists", "params": ["id: int"], "returns": "bool"},
+        {"method": "count", "params": [], "returns": "int"},
+        {"method": "clear", "params": [], "returns": "None"},
+        {"method": "next_id", "params": [], "returns": "int"}
+      ],
+      "implementation": "InMemoryTodoRepository",
+      "storage": "Python dict",
+      "complexity": {
+        "lookup": "O(1)",
+        "insert": "O(1)",
+        "delete": "O(1)"
+      }
+    }
+  },
+  "extensibility": {
+    "phase_2_preparation": {
+      "description": "File Storage",
+      "changes_needed": ["Swap InMemoryTodoRepository -> FileRepository"],
+      "unchanged": ["Skills", "Subagents"]
+    },
+    "phase_3_preparation": {
+      "description": "Database",
+      "changes_needed": ["Swap to DatabaseRepository", "Add DatabaseConnection component"],
+      "unchanged": ["Skills", "Subagents"]
+    },
+    "future_skills": [
+      {"name": "SearchTodos", "purpose": "Full-text search across title/description"},
+      {"name": "FilterTodos", "purpose": "Advanced filtering (date, status, tags)"},
+      {"name": "SortTodos", "purpose": "Custom sorting options"},
+      {"name": "BulkDelete", "purpose": "Delete multiple todos at once"},
+      {"name": "ExportTodos", "purpose": "Export to JSON/CSV format"},
+      {"name": "ImportTodos", "purpose": "Import from external source"}
+    ],
+    "future_subagents": [
+      {"name": "NotificationManager", "purpose": "Handle reminders and alerts"},
+      {"name": "SyncManager", "purpose": "Synchronize with external services"},
+      {"name": "BackupManager", "purpose": "Handle data backup/restore"}
+    ]
+  },
+  "non_goals": [
+    "Persistent storage (file/database)",
+    "Multi-user support",
+    "Authentication/authorization",
+    "Network/API access",
+    "Rich text formatting in descriptions",
+    "Due dates or priorities",
+    "Tags or categories",
+    "Undo/redo functionality"
+  ]
+}
